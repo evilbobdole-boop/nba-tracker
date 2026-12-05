@@ -28,7 +28,12 @@ td.log{padding:8px;background:var(--hd)}table.log{width:auto;min-width:420px;bac
 .tot td{font-weight:bold;background:var(--hd)}.m{color:var(--muted)}.dnp td{color:#9aa3af;background:#fafafa}
 .pos{color:#2b9348;font-weight:bold}.neg{color:#d62828;font-weight:bold}
 .top{flex:1;min-height:0;overflow:auto}
-.bot{height:44vh;overflow:auto;border-top:3px solid var(--blue);padding:10px 14px}
+.bot{height:35vh;display:flex;border-top:3px solid var(--blue)}
+.bl,.br{flex:1;min-width:0;overflow:auto;padding:8px 12px}.br{border-left:2px solid var(--line)}
+.gm{border:1px solid var(--line);padding:6px 9px;margin-bottom:-1px;cursor:pointer;font-size:13px;background:var(--hd)}.gm:hover{background:#e3eaf3}
+.pl{display:grid;grid-template-columns:130px 1fr;gap:2px 8px;align-items:center;padding:5px 9px;border:1px solid var(--line);margin-bottom:-1px;font-size:12px}
+.pl.me{background:#fff8d6}.tl{position:relative;height:12px;border:1px solid var(--line);background:linear-gradient(to right,#cfd6e0 1px,transparent 1px) 0 0/var(--q) 100%}
+.tl i{position:absolute;top:1px;bottom:1px;background:var(--blue)}.st{grid-column:2;color:var(--muted);font-size:11px}
 .bot h3{font-size:14px;color:var(--navy);margin:8px 0 6px}.hint{color:var(--muted);font-size:13px;padding:14px 0}
 .bot table{width:auto;min-width:420px;margin-bottom:6px}.bot td.num{text-align:center;min-width:54px}
 tr.me td{background:#fff8d6;font-weight:bold}td.out{background:#fde2e2;color:#b00020;text-align:center;font-size:11px}
@@ -43,10 +48,10 @@ td.hi{background:#e3f6e8}td.lo{background:#fdeeee}
 <span>Click a header to sort · click a player for the game log</span></div>
 <div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
 </div></div>
-<div class="bot" id="bot"></div>
+<div class="bot"><div class="bl" id="bot"></div><div class="br" id="botR"></div></div>
 <script>
 const TABS=[["pts","Points"],["reb","Rebounds"],["ast","Assists"],["tpm","Threes"],["blk","Blocks"],["stl","Steals"],["pra","PRA"]];
-const S={tab:"pts",sort:"avg",open:null,data:null,teams:new Set()};
+const S={tab:"pts",sort:"avg",open:null,game:null,data:null,teams:new Set()};
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const val=(g,k)=>k==="pra"?g.pts+g.reb+g.ast:g[k];
 const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
@@ -75,7 +80,7 @@ function render(){const d=S.data;if(!d)return;bars();
   <td>${s.nd?Math.round(s.hit)+"% <span class='m'>("+s.nd+")</span>":"—"}</td><td>${f(s.swing)}</td></tr>`;
   if(S.open===p.id)h+=`<tr><td colspan="10" class="log">${logTable(p)}</td></tr>`;return h}).join("")||'<tr><td colspan="10">No players found.</td></tr>';bot()}
 function bot(){const d=S.data,el=document.getElementById("bot"),sel=d.players.find(p=>p.id===S.open);
- if(!sel){el.innerHTML='<div class="hint">Click a player above to see his team here: who played and who was out each game, and how he does when a teammate is out.</div>';return}
+ if(!sel){el.innerHTML='<div class="hint">Click a player above to see his team here: who played and who was out each game, and how he does when a teammate is out.</div>';document.getElementById("botR").innerHTML="";return}
  const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],T=sel.team,mates=d.players.filter(p=>p.team===T);
  const mm=p=>mean(p.log.filter(g=>!g.dnp).map(g=>g.min)),meta={};
  mates.forEach(p=>p.log.forEach(g=>{if(g.dnp||g.team===T)meta[g.date]=g}));
@@ -95,7 +100,7 @@ function bot(){const d=S.data,el=document.getElementById("bot"),sel=d.players.fi
  h+=`<h3>${esc(sel.name)}'s ${lab} when a teammate is out</h3>`+(B.length?`<table><tr><th>Teammate out</th><th>Games out</th><th>Avg when out</th><th>Games in</th><th>Avg when in</th><th>Difference</th></tr>`+
   B.slice(0,8).map(r=>`<tr><td>${esc(r.m.name)}</td><td class="num">${r.no}</td><td class="num">${f(r.ao)}</td><td class="num">${r.ni}</td><td class="num">${f(r.ai)}</td><td class="num ${cl(r.ao-r.ai)}">${sg(r.ao-r.ai)}</td></tr>`).join("")+`</table><div class="m" style="font-size:11px">Small samples mislead – check the games-out count.</div>`
   :'<div class="hint">No teammate has missed a game this player played yet.</div>');
- el.innerHTML=h}
+ el.innerHTML=h;floorPanel()}
 function logTable(p){const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],t=(p.today||{})[k];
  const R=p.log.map(g=>{if(g.dnp)return{g,dnp:1};const v=val(g,k),l=g.ln?g.ln[k]:null;return{g,v,l,d:l==null?null:v-l}});
  const P=R.filter(r=>!r.dnp),W=P.filter(r=>r.d!=null);
@@ -105,10 +110,27 @@ function logTable(p){const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],t=(p.today||{})
   (r.dnp?`<td colspan="3">DNP – did not play</td>`:`<td>${r.v}</td><td>${r.l==null?"—":f(r.l)}</td><td class="${r.d==null?"":cl(r.d)}">${r.d==null?"—":sg(r.d)}</td>`)+`</tr>`).join("")}
  <tr class="tot"><td colspan="3">Average (${P.length} played${R.length>P.length?", "+(R.length-P.length)+" missed":""})</td><td>${f(mean(P.map(r=>r.v)))}</td><td>${W.length?f(mean(W.map(r=>r.l))):"—"}</td><td class="${W.length?cl(mean(W.map(r=>r.d))):""}">${W.length?sg(mean(W.map(r=>r.d))):"—"}</td></tr>
  ${W.length?`<tr class="tot"><td colspan="5">Over the line (${W.length} games with a line)</td><td>${W.filter(r=>r.d>0).length}/${W.length}</td></tr>`:""}</table>`}
+let FLOOR=null;
+function fmt(s,end){let p=1,b=0;for(;;){const L=p<=4?720:300;if(s<b+L||(end&&s<=b+L))break;b+=L;p++}
+ const left=Math.round(b+(p<=4?720:300)-s),m=Math.floor(left/60),c=left%60;return`${p<=4?"Q"+p:"OT"+(p-4)} ${m}:${String(c).padStart(2,"0")}`}
+function floorPanel(){const el=document.getElementById("botR"),d=S.data,sel=d&&d.players.find(p=>p.id===S.open);if(!sel){el.innerHTML="";return}
+ if(!FLOOR){el.innerHTML='<div class="hint">Loading on-floor data…</div>';
+  fetch("data/nba_floor.json?t="+Date.now()).then(r=>r.json()).catch(()=>({events:{}})).then(j=>{FLOOR=j;floorPanel()});return}
+ const T=sel.team,G=Object.entries(FLOOR.events||{}).filter(([id,e])=>e.teams&&e.teams[T]).sort((a,b)=>b[1].date.localeCompare(a[1].date)).slice(0,10);
+ let h=`<h3>${esc(T)} – who was on the floor (last 10 games; click a game)</h3>`;
+ if(!G.length)h+='<div class="hint">No play-by-play yet. It loads about 20 games per update run – check back after the next few runs.</div>';
+ G.forEach(([id,e])=>{const opp=e.home===T?e.away:e.home;
+  h+=`<div class="gm" data-e="${id}">${S.game===id?"▼":"▶"} <b>${e.date.slice(5)}</b> ${e.home===T?"vs":"@"} ${opp}</div>`;
+  if(S.game!==id)return;const tot=Math.max(2880,e.end),pl=Object.entries(e.teams[T]).map(([n,s])=>[n,s,s.reduce((a,x)=>a+x[1]-x[0],0)]).sort((a,b)=>b[2]-a[2]);
+  h+=pl.map(([n,s,t])=>`<div class="pl ${n===sel.name?"me":""}"><div><b>${esc(n)}</b> <span class="m">${(t/60).toFixed(1)} min</span></div>
+   <div class="tl" style="--q:${720/tot*100}%">${s.map(x=>`<i style="left:${x[0]/tot*100}%;width:${(x[1]-x[0])/tot*100}%"></i>`).join("")}</div>
+   <div class="st">${s.map(x=>fmt(x[0])+" – "+fmt(x[1],1)).join(" · ")}</div></div>`).join("")});
+ el.innerHTML=h}
 async function load(){try{const r=await fetch("data/nba_today.json?t="+Date.now());S.data=await r.json();
  document.getElementById("upd").textContent="Updated "+new Date(S.data.updated).toLocaleString()+" · page refreshes every minute";render()}
  catch(e){document.getElementById("upd").textContent="Waiting for data – run the 'Update NBA Stats' workflow once."}}
-document.addEventListener("click",e=>{const t=e.target.closest("[data-k],[data-s],[data-g],[data-t],tr.p");if(!t)return;const D=t.dataset;
+document.addEventListener("click",e=>{const t=e.target.closest("[data-k],[data-s],[data-g],[data-t],[data-e],tr.p");if(!t)return;const D=t.dataset;
+ if(D.e){S.game=S.game===D.e?null:D.e;floorPanel();return}
  if(D.k)S.tab=D.k;else if(D.s)S.sort=D.s;
  else if(D.g){const [a,b]=D.g.split("|");if(S.teams.has(a)&&S.teams.has(b)){S.teams.delete(a);S.teams.delete(b)}else{S.teams.add(a);S.teams.add(b)}}
  else if(D.t==="*")S.teams.clear();else if(D.t){S.teams.has(D.t)?S.teams.delete(D.t):S.teams.add(D.t)}
