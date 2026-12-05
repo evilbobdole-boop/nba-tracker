@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🏀 NBA Tonight – Stat Tracker</title>
+<style>
+:root{--navy:#0D2D5E;--blue:#2E75B6;--bg:#F2F5FA;--card:#fff;--text:#222;--muted:#666;--line:#eee}
+@media(prefers-color-scheme:dark){:root{--bg:#10161f;--card:#1a2330;--text:#e8edf3;--muted:#98a4b3;--line:#2a3646}}
+*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{background:linear-gradient(135deg,var(--navy),var(--blue));color:#fff;padding:22px 16px;text-align:center}
+header h1{font-size:22px}header .s{font-size:12px;opacity:.75;margin-top:4px}
+.wrap{max-width:980px;margin:0 auto;padding:0 12px 50px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:14px 0 8px;position:sticky;top:0;background:var(--bg);z-index:5}
+.tab{border:0;background:var(--card);color:var(--text);padding:8px 14px;border-radius:18px;font-size:13px;cursor:pointer;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.tab.on{background:var(--blue);color:#fff;font-weight:bold}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 10px;font-size:13px;color:var(--muted)}
+input[type=search]{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text)}
+.card{background:var(--card);border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.08);overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{padding:8px 10px;text-align:left;background:rgba(46,117,182,.12);cursor:pointer;white-space:nowrap}
+td{padding:7px 10px;border-bottom:1px solid var(--line)}
+tr.p{cursor:pointer}tr.p:hover td{background:rgba(46,117,182,.07)}
+.b{padding:2px 8px;border-radius:10px;font-size:11px;font-weight:bold;color:#000}
+.out{background:#ff6b6b}.dbt{background:#ffa94d}.q{background:#ffe066}.ok{background:#8ce99a}
+.note{font-size:11px;color:var(--muted);margin-top:3px;max-width:340px}
+.log td,.log th{padding:5px 8px;font-size:12px}.log{background:rgba(0,0,0,.03)}
+.tot td{font-weight:bold;border-top:2px solid var(--blue)}.m{color:var(--muted)}
+</style></head><body>
+<header><h1>🏀 NBA Tonight – Stat Tracker</h1><div class="s" id="games"></div><div class="s" id="upd"></div></header>
+<div class="wrap">
+<div class="tabs" id="tabs"></div>
+<div class="bar"><input type="search" id="q" placeholder="Search player/team"><label><input type="checkbox" id="hideOut"> Hide players ruled out</label>
+<span>Click a header to sort · click a player for the game log</span></div>
+<div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+</div>
+<script>
+const TABS=[["pts","Points"],["reb","Rebounds"],["ast","Assists"],["tpm","Threes"],["blk","Blocks"],["stl","Steals"],["pra","PRA"]];
+const S={tab:"pts",sort:"avg",open:null,data:null};
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const val=(g,k)=>k==="pra"?g.pts+g.reb+g.ast:g[k];
+const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+function calc(p,k){const a=p.log.map(g=>val(g,k)),m=mean(a);
+ return{avg:m,l5:mean(a.slice(0,5)),l10:mean(a.slice(0,10)),min:Math.min(...a),max:Math.max(...a),
+ swing:Math.sqrt(mean(a.map(x=>(x-m)**2))),n:a.length}}
+function badge(i){if(!i)return'<span class="b ok">Healthy</span>';const s=i.status.toLowerCase();
+ const c=s.includes("out")?"out":s.includes("doubt")?"dbt":"q";
+ return`<span class="b ${c}">${esc(i.status)}</span>`+(i.note?`<div class="note">${esc(i.note)}</div>`:"")}
+const f=x=>x.toFixed(1);
+function render(){const d=S.data;if(!d)return;
+ document.getElementById("tabs").innerHTML=TABS.map(([k,l])=>`<button class="tab ${k===S.tab?"on":""}" data-k="${k}">${l}</button>`).join("");
+ const q=document.getElementById("q").value.toLowerCase(),ho=document.getElementById("hideOut").checked;
+ let rows=d.players.filter(p=>(!q||(p.name+p.team+p.opp).toLowerCase().includes(q))&&!(ho&&p.injury&&p.injury.status.toLowerCase().includes("out")))
+  .map(p=>({p,s:calc(p,S.tab)})).sort((a,b)=>b.s[S.sort]-a.s[S.sort]);
+ const H=[["avg","Season Avg"],["l5","Last 5"],["l10","Last 10"],["swing","Swing (σ)"]];
+ document.getElementById("head").innerHTML=`<tr><th>Player</th><th>Game</th><th>Status</th>${H.map(([k,l])=>`<th data-s="${k}">${l}${S.sort===k?" ▼":""}</th>`).join("")}<th>Low–High</th></tr>`;
+ document.getElementById("body").innerHTML=rows.map(({p,s})=>{
+  const o=S.open===p.id;let h=`<tr class="p" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td>${p.team} ${p.home?"vs":"@"} ${p.opp}</td><td>${badge(p.injury)}</td>
+  <td>${f(s.avg)}</td><td>${f(s.l5)}</td><td>${f(s.l10)}</td><td>${f(s.swing)}</td><td class="m">${s.min}–${s.max}</td></tr>`;
+  if(o)h+=`<tr><td colspan="8" class="log">${logTable(p)}</td></tr>`;return h}).join("")||'<tr><td colspan="8">No players found.</td></tr>'}
+function logTable(p){const K=["min","pts","reb","ast","tpm","blk","stl"],L=p.log;
+ const tot=K.map(k=>L.reduce((a,g)=>a+g[k],0));
+ return`<table class="log"><tr><th>Date</th><th>Opp</th><th>Result</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>BLK</th><th>STL</th></tr>
+ ${L.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.ha)} ${esc(g.opp)}</td><td>${esc(g.res)}</td>${K.map(k=>`<td>${g[k]}</td>`).join("")}</tr>`).join("")}
+ <tr class="tot"><td colspan="3">Total (${L.length} games)</td>${tot.map(x=>`<td>${x}</td>`).join("")}</tr>
+ <tr class="tot"><td colspan="3">Average</td>${tot.map(x=>`<td>${f(x/(L.length||1))}</td>`).join("")}</tr></table>`}
+async function load(){try{const r=await fetch("data/nba_today.json?t="+Date.now());S.data=await r.json();
+ const g=S.data.games;document.getElementById("games").textContent=g.length?g.map(x=>`${x.away} @ ${x.home} ${new Date(x.tip).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}`).join("  ·  "):"No games today";
+ document.getElementById("upd").textContent="Updated "+new Date(S.data.updated).toLocaleString()+" · page refreshes every minute";render()}
+ catch(e){document.getElementById("upd").textContent="Waiting for data – run the 'Update NBA Stats' workflow once."}}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-k],[data-s],tr.p");if(!t)return;
+ if(t.dataset.k)S.tab=t.dataset.k;else if(t.dataset.s)S.sort=t.dataset.s;else S.open=S.open===t.dataset.id?null:t.dataset.id;render()});
+document.getElementById("q").oninput=render;document.getElementById("hideOut").onchange=render;
+load();setInterval(load,60000);
+</script></body></html>
