@@ -3,7 +3,7 @@
 History : Basketball-Reference Daily Leaders, one page per date, cached in nba_history.json
           (finished dates are never re-fetched; yesterday is always re-fetched).
 Today   : ESPN scoreboard (who plays) + ESPN injuries, refreshed on every run."""
-import json, time, unicodedata, requests, pytz
+import os, json, time, unicodedata, requests, pytz
 import pandas as pd
 from io import StringIO
 from datetime import datetime, date, timedelta
@@ -14,7 +14,14 @@ BBR = "https://www.basketball-reference.com/friv/dailyleaders.fcgi"
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
 PAUSE = 4  # seconds between Basketball-Reference requests (be polite; they rate-limit)
 D = Path("nba/data"); D.mkdir(parents=True, exist_ok=True)
-HIST, OUT = D / "nba_history.json", D / "nba_today.json"
+HIST, OUT, LINES = D / "nba_history.json", D / "nba_today.json", D / "nba_lines.json"
+ET = pytz.timezone("America/New_York")
+# Vegas player-prop lines (The Odds API). Cost = markets x 1 credit per game, so 4 markets = 4 credits/game.
+ODDS = "https://api.the-odds-api.com/v4/sports/basketball_nba"
+MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "ast", "player_threes": "tpm"}
+# optional extras (+1 credit per game each): "player_blocks": "blk", "player_steals": "stl", "player_points_rebounds_assists": "pra"
+BOOKS = "draftkings,fanduel"
+REFRESH_HOURS = 0   # 0 = fetch lines once per day; e.g. 6 = refresh every 6h until tip-off (uses more credits)
 S = requests.Session(); S.headers["User-Agent"] = "Mozilla/5.0 (personal stat tracker)"
 ALIAS = {"PHO": "PHX", "BRK": "BKN", "CHO": "CHA", "GS": "GSW", "NY": "NYK", "SA": "SAS",
          "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
@@ -64,8 +71,30 @@ def injuries():
                 "status": i.get("status", ""), "note": (i.get("shortComment") or "")[:200]}
     return out
 
+def fetch_lines(today, now, lines):
+    key = os.environ.get("ODDS_API_KEY")
+    if not key: print("no ODDS_API_KEY set - skipping Vegas lines"); return
+    day = lines.setdefault(str(today), {"_at": 0, "players": {}})
+    if day["_at"] and (not REFRESH_HOURS or time.time() - day["_at"] < REFRESH_HOURS * 3600): return
+    k = {"apiKey": key}; seen = set()
+    evs = S.get(f"{ODDS}/events", params=k, timeout=20); evs.raise_for_status()
+    for ev in evs.json():
+        start = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
+        if start.astimezone(ET).date() != today or start <= now: continue   # tonight's games not yet started
+        r = S.get(f"{ODDS}/events/{ev['id']}/odds", timeout=30,
+                  params={**k, "regions": "us", "bookmakers": BOOKS, "markets": ",".join(MARKETS)})
+        if r.status_code != 200: print("odds failed", r.status_code, r.text[:150]); continue
+        for bk in r.json().get("bookmakers", []):            # first book listed wins for each player/stat
+            for m in bk.get("markets", []):
+                for o in m.get("outcomes", []):
+                    nm = clean(o.get("description", "")); st = MARKETS.get(m["key"])
+                    if o.get("name") == "Over" and "point" in o and (nm, st) not in seen:
+                        seen.add((nm, st)); day["players"].setdefault(nm, {})[st] = o["point"]
+        time.sleep(1)
+    day["_at"] = time.time(); print(f"lines saved for {len(day['players'])} players")
+
 def main():
-    now = datetime.now(pytz.timezone("America/New_York")); today = now.date()
+    now = datetime.now(ET); today = now.date()
     hist = json.loads(HIST.read_text()) if HIST.exists() else {}
     new = 0
     try:
@@ -77,13 +106,22 @@ def main():
         print("history fetch stopped:", e, "- progress saved, next run continues")
     HIST.write_text(json.dumps(hist)); print(f"history: {len(hist)} dates ({new} fetched)")
 
+    lines = json.loads(LINES.read_text()) if LINES.exists() else {}
+    try: fetch_lines(today, now, lines)
+    except Exception as e: print("lines fetch failed:", e)
+    LINES.write_text(json.dumps(lines))
+    pl = lambda d, n: lines.get(d, {}).get("players", {}).get(n)
+
     games = todays_games(str(today)); print(f"{today}: {len(games)} games")
     try: inj = injuries()
     except Exception as e: print("injury fetch failed:", e); inj = {}
 
     logs = {}
     for k in sorted(hist, reverse=True):
-        for g in hist[k]: logs.setdefault(g["name"], []).append({**g, "date": k})
+        for g in hist[k]:
+            e = {**g, "date": k}; ln = pl(k, g["name"])
+            if ln: e["ln"] = ln
+            logs.setdefault(g["name"], []).append(e)
     opp = {}
     for g in games: opp[g["home"]] = (g["away"], True, g); opp[g["away"]] = (g["home"], False, g)
     players = []
@@ -94,7 +132,7 @@ def main():
         if avg_min < 10 and name not in inj: continue
         o, home, g = opp[team]
         players.append({"id": str(len(players)), "name": name, "team": team, "opp": o, "home": home,
-                        "tip": g["tip"], "state": g["state"], "injury": inj.get(name), "log": log})
+                        "tip": g["tip"], "state": g["state"], "injury": inj.get(name), "today": pl(str(today), name) or {}, "log": log})
     OUT.write_text(json.dumps({"updated": now.isoformat(), "date": str(today), "games": games, "players": players}))
     print(f"wrote {len(players)} players")
 
