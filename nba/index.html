@@ -23,7 +23,7 @@ tr.p{cursor:pointer}tr.p:hover td{background:rgba(46,117,182,.07)}
 .out{background:#ff6b6b}.dbt{background:#ffa94d}.q{background:#ffe066}.ok{background:#8ce99a}
 .note{font-size:11px;color:var(--muted);margin-top:3px;max-width:340px}
 .log td,.log th{padding:5px 8px;font-size:12px}.log{background:rgba(0,0,0,.03)}
-.tot td{font-weight:bold;border-top:2px solid var(--blue)}.m{color:var(--muted)}
+.pos{color:#2b9348;font-weight:bold}.neg{color:#d62828;font-weight:bold}.tot td{font-weight:bold;border-top:2px solid var(--blue)}.m{color:var(--muted)}
 </style></head><body>
 <header><h1>🏀 NBA Tonight – Stat Tracker</h1><div class="s" id="games"></div><div class="s" id="upd"></div></header>
 <div class="wrap">
@@ -38,30 +38,32 @@ const S={tab:"pts",sort:"avg",open:null,data:null};
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const val=(g,k)=>k==="pra"?g.pts+g.reb+g.ast:g[k];
 const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
-function calc(p,k){const a=p.log.map(g=>val(g,k)),m=mean(a);
- return{avg:m,l5:mean(a.slice(0,5)),l10:mean(a.slice(0,10)),min:Math.min(...a),max:Math.max(...a),
- swing:Math.sqrt(mean(a.map(x=>(x-m)**2))),n:a.length}}
+function calc(p,k){const a=p.log.map(g=>val(g,k)),m=mean(a),ln=(p.today||{})[k];
+ const d=p.log.filter(g=>g.ln&&g.ln[k]!=null).map(g=>val(g,k)-g.ln[k]);
+ return{avg:m,l5:mean(a.slice(0,5)),l10:mean(a.slice(0,10)),swing:Math.sqrt(mean(a.map(x=>(x-m)**2))),
+ line:ln==null?-1:ln,diff:d.length?mean(d):-99,hit:d.length?d.filter(x=>x>0).length/d.length*100:-1,nd:d.length}}
 function badge(i){if(!i)return'<span class="b ok">Healthy</span>';const s=i.status.toLowerCase();
  const c=s.includes("out")?"out":s.includes("doubt")?"dbt":"q";
  return`<span class="b ${c}">${esc(i.status)}</span>`+(i.note?`<div class="note">${esc(i.note)}</div>`:"")}
-const f=x=>x.toFixed(1);
+const f=x=>x.toFixed(1),sg=x=>(x>0?'+':'')+x.toFixed(1),cl=x=>x>0?'pos':x<0?'neg':'';
 function render(){const d=S.data;if(!d)return;
  document.getElementById("tabs").innerHTML=TABS.map(([k,l])=>`<button class="tab ${k===S.tab?"on":""}" data-k="${k}">${l}</button>`).join("");
  const q=document.getElementById("q").value.toLowerCase(),ho=document.getElementById("hideOut").checked;
  let rows=d.players.filter(p=>(!q||(p.name+p.team+p.opp).toLowerCase().includes(q))&&!(ho&&p.injury&&p.injury.status.toLowerCase().includes("out")))
   .map(p=>({p,s:calc(p,S.tab)})).sort((a,b)=>b.s[S.sort]-a.s[S.sort]);
- const H=[["avg","Season Avg"],["l5","Last 5"],["l10","Last 10"],["swing","Swing (σ)"]];
- document.getElementById("head").innerHTML=`<tr><th>Player</th><th>Game</th><th>Status</th>${H.map(([k,l])=>`<th data-s="${k}">${l}${S.sort===k?" ▼":""}</th>`).join("")}<th>Low–High</th></tr>`;
+ const H=[["avg","Season Avg"],["l5","Last 5"],["l10","Last 10"],["line","Tonight's Line"],["diff","Avg vs Line"],["hit","Over %"],["swing","Swing (σ)"]];
+ document.getElementById("head").innerHTML=`<tr><th>Player</th><th>Game</th><th>Status</th>${H.map(([k,l])=>`<th data-s="${k}">${l}${S.sort===k?" ▼":""}</th>`).join("")}</tr>`;
  document.getElementById("body").innerHTML=rows.map(({p,s})=>{
   const o=S.open===p.id;let h=`<tr class="p" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td>${p.team} ${p.home?"vs":"@"} ${p.opp}</td><td>${badge(p.injury)}</td>
-  <td>${f(s.avg)}</td><td>${f(s.l5)}</td><td>${f(s.l10)}</td><td>${f(s.swing)}</td><td class="m">${s.min}–${s.max}</td></tr>`;
-  if(o)h+=`<tr><td colspan="8" class="log">${logTable(p)}</td></tr>`;return h}).join("")||'<tr><td colspan="8">No players found.</td></tr>'}
-function logTable(p){const K=["min","pts","reb","ast","tpm","blk","stl"],L=p.log;
- const tot=K.map(k=>L.reduce((a,g)=>a+g[k],0));
- return`<table class="log"><tr><th>Date</th><th>Opp</th><th>Result</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>BLK</th><th>STL</th></tr>
- ${L.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.ha)} ${esc(g.opp)}</td><td>${esc(g.res)}</td>${K.map(k=>`<td>${g[k]}</td>`).join("")}</tr>`).join("")}
- <tr class="tot"><td colspan="3">Total (${L.length} games)</td>${tot.map(x=>`<td>${x}</td>`).join("")}</tr>
- <tr class="tot"><td colspan="3">Average</td>${tot.map(x=>`<td>${f(x/(L.length||1))}</td>`).join("")}</tr></table>`}
+  <td>${f(s.avg)}</td><td>${f(s.l5)}</td><td>${f(s.l10)}</td><td>${s.line<0?"—":f(s.line)}</td><td>${s.nd?sg(s.diff):"—"}</td><td>${s.nd?Math.round(s.hit)+"% <span class='m'>("+s.nd+")</span>":"—"}</td><td>${f(s.swing)}</td></tr>`;
+  if(o)h+=`<tr><td colspan="10" class="log">${logTable(p)}</td></tr>`;return h}).join("")||'<tr><td colspan="10">No players found.</td></tr>'}
+function logTable(p){const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],t=(p.today||{})[k];
+ const R=p.log.map(g=>{const v=val(g,k),l=g.ln?g.ln[k]:null;return{g,v,l,d:l==null?null:v-l}}),W=R.filter(r=>r.d!=null);
+ return`<table class="log"><tr><th>Date</th><th>Opp</th><th>Result</th><th>${lab}</th><th>Line</th><th>Diff</th></tr>
+ ${t!=null?`<tr class="tot"><td colspan="4">Tonight vs ${p.opp}</td><td>${f(t)}</td><td></td></tr>`:""}
+ ${R.map(r=>`<tr><td>${esc(r.g.date)}</td><td>${esc(r.g.ha)} ${esc(r.g.opp)}</td><td>${esc(r.g.res)}</td><td>${r.v}</td><td>${r.l==null?"—":f(r.l)}</td><td class="${r.d==null?"":cl(r.d)}">${r.d==null?"—":sg(r.d)}</td></tr>`).join("")}
+ <tr class="tot"><td colspan="3">Average (${R.length} games)</td><td>${f(mean(R.map(r=>r.v)))}</td><td>${W.length?f(mean(W.map(r=>r.l))):"—"}</td><td class="${W.length?cl(mean(W.map(r=>r.d))):""}">${W.length?sg(mean(W.map(r=>r.d))):"—"}</td></tr>
+ ${W.length?`<tr class="tot"><td colspan="5">Over the line (${W.length} games with a line)</td><td>${W.filter(r=>r.d>0).length}/${W.length}</td></tr>`:""}</table>`}
 async function load(){try{const r=await fetch("data/nba_today.json?t="+Date.now());S.data=await r.json();
  const g=S.data.games;document.getElementById("games").textContent=g.length?g.map(x=>`${x.away} @ ${x.home} ${new Date(x.tip).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}`).join("  ·  "):"No games today";
  document.getElementById("upd").textContent="Updated "+new Date(S.data.updated).toLocaleString()+" · page refreshes every minute";render()}
