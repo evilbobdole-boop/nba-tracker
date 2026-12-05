@@ -4,7 +4,7 @@
 <title>🏀 NBA Tonight – Stat Tracker</title>
 <style>
 :root{--ink:#1a1a1a;--line:#c5ccd6;--hd:#eef2f7;--blue:#2E75B6;--navy:#0D2D5E;--muted:#6b7280}
-*{box-sizing:border-box;margin:0;padding:0}body{font-family:Arial,sans-serif;background:#fff;color:var(--ink)}
+*{box-sizing:border-box;margin:0;padding:0}html,body{height:100%}body{display:flex;flex-direction:column;font-family:Arial,sans-serif;background:#fff;color:var(--ink)}
 header{padding:14px 16px;border-bottom:3px solid var(--blue)}header h1{font-size:20px;color:var(--navy)}header .s{font-size:12px;color:var(--muted);margin-top:3px}
 .wrap{max-width:1150px;margin:0 auto;padding:0 12px 50px}
 .lbl{font-size:11px;font-weight:bold;color:var(--muted);text-transform:uppercase;margin:12px 0 4px}
@@ -27,8 +27,14 @@ tr.p{cursor:pointer}tr.p:hover td{background:#f5f8fc}
 td.log{padding:8px;background:var(--hd)}table.log{width:auto;min-width:420px;background:#fff}
 .tot td{font-weight:bold;background:var(--hd)}.m{color:var(--muted)}.dnp td{color:#9aa3af;background:#fafafa}
 .pos{color:#2b9348;font-weight:bold}.neg{color:#d62828;font-weight:bold}
+.top{flex:1;min-height:0;overflow:auto}
+.bot{height:44vh;overflow:auto;border-top:3px solid var(--blue);padding:10px 14px}
+.bot h3{font-size:14px;color:var(--navy);margin:8px 0 6px}.hint{color:var(--muted);font-size:13px;padding:14px 0}
+.bot table{width:auto;min-width:420px;margin-bottom:6px}.bot td.num{text-align:center;min-width:54px}
+tr.me td{background:#fff8d6;font-weight:bold}td.out{background:#fde2e2;color:#b00020;text-align:center;font-size:11px}
+td.hi{background:#e3f6e8}td.lo{background:#fdeeee}
 </style></head><body>
-<header><h1>🏀 NBA Tonight – Stat Tracker</h1><div class="s" id="upd"></div></header>
+<div class="top"><header><h1>🏀 NBA Tonight – Stat Tracker</h1><div class="s" id="upd"></div></header>
 <div class="wrap">
 <div class="lbl">Games (click to select one or more)</div><div class="games" id="games"></div>
 <div class="lbl">Teams playing</div><div class="row" id="teams"></div>
@@ -36,7 +42,8 @@ td.log{padding:8px;background:var(--hd)}table.log{width:auto;min-width:420px;bac
 <div class="bar"><input type="search" id="q" placeholder="Search player"><label><input type="checkbox" id="hideOut"> Hide players ruled out</label>
 <span>Click a header to sort · click a player for the game log</span></div>
 <div class="card"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
-</div>
+</div></div>
+<div class="bot" id="bot"></div>
 <script>
 const TABS=[["pts","Points"],["reb","Rebounds"],["ast","Assists"],["tpm","Threes"],["blk","Blocks"],["stl","Steals"],["pra","PRA"]];
 const S={tab:"pts",sort:"avg",open:null,data:null,teams:new Set()};
@@ -49,8 +56,8 @@ function calc(p,k){const L=p.log.filter(g=>!g.dnp),a=L.map(g=>val(g,k)),m=mean(a
  const d=L.filter(g=>g.ln&&g.ln[k]!=null).map(g=>val(g,k)-g.ln[k]);
  return{avg:m,l5:mean(a.slice(0,5)),l10:mean(a.slice(0,10)),swing:Math.sqrt(mean(a.map(x=>(x-m)**2))),
  line:ln==null?-1:ln,diff:d.length?mean(d):-99,hit:d.length?d.filter(x=>x>0).length/d.length*100:-1,nd:d.length}}
-function badge(i){if(!i)return'<span class="b ok">Healthy</span>';const s=i.status.toLowerCase();
- const c=s.includes("out")?"out":s.includes("doubt")?"dbt":"q";
+const cls=i=>{const s=i.status.toLowerCase();return s.includes("out")?"out":s.includes("doubt")?"dbt":"q"};
+function badge(i){if(!i)return'<span class="b ok">Healthy</span>';const c=cls(i);
  return`<span class="b ${c}">${esc(i.status)}</span>`+(i.note?`<div class="note">${esc(i.note)}</div>`:"")}
 function bars(){const d=S.data,T=[...new Set(d.games.flatMap(g=>[g.away,g.home]))].sort();
  document.getElementById("games").innerHTML=d.games.map(g=>`<div class="gc ${S.teams.has(g.away)&&S.teams.has(g.home)?"on":""}" data-g="${g.away}|${g.home}"><div><b>${g.away}</b> @ <b>${g.home}</b></div><div class="m">${tm(g.tip)}</div></div>`).join("")||"No games today";
@@ -66,7 +73,29 @@ function render(){const d=S.data;if(!d)return;bars();
   let h=`<tr class="p" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td>${p.team} ${p.home?"vs":"@"} ${p.opp}</td><td>${badge(p.injury)}</td>
   <td>${f(s.avg)}</td><td>${f(s.l5)}</td><td>${f(s.l10)}</td><td>${s.line<0?"—":f(s.line)}</td><td>${s.nd?sg(s.diff):"—"}</td>
   <td>${s.nd?Math.round(s.hit)+"% <span class='m'>("+s.nd+")</span>":"—"}</td><td>${f(s.swing)}</td></tr>`;
-  if(S.open===p.id)h+=`<tr><td colspan="10" class="log">${logTable(p)}</td></tr>`;return h}).join("")||'<tr><td colspan="10">No players found.</td></tr>'}
+  if(S.open===p.id)h+=`<tr><td colspan="10" class="log">${logTable(p)}</td></tr>`;return h}).join("")||'<tr><td colspan="10">No players found.</td></tr>';bot()}
+function bot(){const d=S.data,el=document.getElementById("bot"),sel=d.players.find(p=>p.id===S.open);
+ if(!sel){el.innerHTML='<div class="hint">Click a player above to see his team here: who played and who was out each game, and how he does when a teammate is out.</div>';return}
+ const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],T=sel.team,mates=d.players.filter(p=>p.team===T);
+ const mm=p=>mean(p.log.filter(g=>!g.dnp).map(g=>g.min)),meta={};
+ mates.forEach(p=>p.log.forEach(g=>{if(g.dnp||g.team===T)meta[g.date]=g}));
+ const dates=Object.keys(meta).sort().reverse().slice(0,10),rot=[...mates].sort((a,b)=>mm(b)-mm(a)).slice(0,12);
+ const out=mates.filter(p=>p.injury);
+ let h=`<h3>${esc(T)} – ${lab} by game (rotation order, most recent first) · selected: ${esc(sel.name)}</h3>`;
+ if(out.length)h+=`<div style="margin-bottom:6px;font-size:12px">Injury report: ${out.map(p=>`${esc(p.name)} <span class="b ${cls(p.injury)}">${esc(p.injury.status)}</span>`).join(" &nbsp; ")}</div>`;
+ h+=`<table><tr><th>Player</th><th>Avg</th>${dates.map(x=>`<th class="num">${x.slice(5)}<div class="m">${esc(meta[x].ha||"vs")} ${esc(meta[x].opp)}</div></th>`).join("")}</tr>`+
+  rot.map(p=>{const a=calc(p,k).avg;return`<tr class="${p.id===sel.id?"me":""}"><td>${esc(p.name)}</td><td class="num">${f(a)}</td>`+dates.map(x=>{
+   const g=p.log.find(y=>y.date===x);if(!g)return'<td class="num m">–</td>';if(g.dnp)return'<td class="out">OUT</td>';
+   const v=val(g,k);return`<td class="num ${v>=a*1.15?"hi":v<=a*0.85?"lo":""}">${v}</td>`}).join("")+"</tr>"}).join("")+"</table>";
+ const sp=sel.log.filter(g=>!g.dnp),B=[];
+ mates.filter(m=>m.id!==sel.id).forEach(m=>{const st={};m.log.forEach(g=>st[g.date]=g.dnp?"o":"i");
+  const o=sp.filter(g=>st[g.date]==="o").map(g=>val(g,k)),i=sp.filter(g=>st[g.date]==="i").map(g=>val(g,k));
+  if(o.length&&i.length)B.push({m,no:o.length,ni:i.length,ao:mean(o),ai:mean(i)})});
+ B.sort((a,b)=>Math.abs(b.ao-b.ai)-Math.abs(a.ao-a.ai));
+ h+=`<h3>${esc(sel.name)}'s ${lab} when a teammate is out</h3>`+(B.length?`<table><tr><th>Teammate out</th><th>Games out</th><th>Avg when out</th><th>Games in</th><th>Avg when in</th><th>Difference</th></tr>`+
+  B.slice(0,8).map(r=>`<tr><td>${esc(r.m.name)}</td><td class="num">${r.no}</td><td class="num">${f(r.ao)}</td><td class="num">${r.ni}</td><td class="num">${f(r.ai)}</td><td class="num ${cl(r.ao-r.ai)}">${sg(r.ao-r.ai)}</td></tr>`).join("")+`</table><div class="m" style="font-size:11px">Small samples mislead – check the games-out count.</div>`
+  :'<div class="hint">No teammate has missed a game this player played yet.</div>');
+ el.innerHTML=h}
 function logTable(p){const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],t=(p.today||{})[k];
  const R=p.log.map(g=>{if(g.dnp)return{g,dnp:1};const v=val(g,k),l=g.ln?g.ln[k]:null;return{g,v,l,d:l==null?null:v-l}});
  const P=R.filter(r=>!r.dnp),W=P.filter(r=>r.d!=null);
