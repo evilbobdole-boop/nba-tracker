@@ -17,6 +17,8 @@ jobs:
           python-version: '3.11'
       - run: pip install requests pytz pandas lxml
       - run: python nba_update.py
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
       - name: Commit and push if changed
         run: |
           git config user.name  "github-actions[bot]"
