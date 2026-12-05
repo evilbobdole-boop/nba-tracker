@@ -16,6 +16,8 @@ PAUSE = 7     # seconds between Basketball-Reference requests (they rate-limit)
 MAX_NEW = 12  # max dates fetched per run, so the full season loads over a few runs
 D = Path("nba/data"); D.mkdir(parents=True, exist_ok=True)
 HIST, OUT, LINES = D / "nba_history.json", D / "nba_today.json", D / "nba_lines.json"
+FLOOR = D / "nba_floor.json"     # who was on the floor, per game (from ESPN play-by-play)
+MAX_PBP = 20                    # max new games of play-by-play fetched per run
 STATUS = D / "nba_status.json"   # last errors + missing dates, for troubleshooting
 ET = pytz.timezone("America/New_York")
 # Vegas player-prop lines (The Odds API). Cost = markets x 1 credit per game, so 4 markets = 4 credits/game.
@@ -72,6 +74,56 @@ def injuries():
             out[clean(i.get("athlete", {}).get("displayName", ""))] = {
                 "status": i.get("status", ""), "note": (i.get("shortComment") or "")[:200]}
     return out
+
+def gsec(p):   # a play's position as game-seconds elapsed (regulation 720s/quarter, OT 300s)
+    per, c = p["period"]["number"], str(p["clock"]["displayValue"])
+    left = int(c.split(":")[0]) * 60 + float(c.split(":")[1]) if ":" in c else float(c)
+    return (per - 1) * 720 + 720 - left if per <= 4 else 2880 + (per - 5) * 300 + 300 - left
+
+def floor_game(eid):
+    """Stints on the floor for each player: {team: {player: [[start, end], ...]}} in game-seconds."""
+    j = espn("summary", event=eid); team, on = {}, {}
+    for t in j.get("boxscore", {}).get("players", []):
+        ab = norm(t["team"]["abbreviation"])
+        for grp in t.get("statistics", []):
+            for a in grp.get("athletes", []):
+                nm = clean(a["athlete"]["displayName"]); team[nm] = ab
+                if a.get("starter"): on[nm] = 0
+    plays = j.get("plays", [])
+    if not plays or not on: raise ValueError("no plays/starters in ESPN summary")
+    st, end = {}, 0
+    for p in plays:
+        t = gsec(p); end = max(end, t)
+        if " enters the game for " in p.get("text", ""):
+            a, b = [clean(x).rstrip(". ") for x in p["text"].split(" enters the game for ", 1)]
+            if b in on: st.setdefault(b, []).append([on.pop(b), t])
+            on[a] = t
+    per = plays[-1]["period"]["number"]
+    end = max(end, 2880 if per <= 4 else 2880 + (per - 4) * 300)
+    for n, s in on.items(): st.setdefault(n, []).append([s, end])
+    out = {}
+    for n, s in st.items():
+        if n in team: out.setdefault(team[n], {})[n] = [[int(a), int(b)] for a, b in s if b > a]
+    return {"end": int(end), "teams": out}
+
+def update_floor(tg, teams, today):
+    fl = json.loads(FLOOR.read_text()) if FLOOR.exists() else {"events": {}, "_idx": {}}
+    new, errs = 0, []
+    for t in teams:
+        for d in sorted(tg.get(t, {}), reverse=True)[:10]:          # that team's last 10 games
+            if d >= str(today): continue
+            try:
+                if d not in fl["_idx"]:
+                    fl["_idx"][d] = [{"id": e["id"], **{c["homeAway"]: norm(c["team"]["abbreviation"]) for c in e["competitions"][0]["competitors"]}}
+                                     for e in espn("scoreboard", dates=d.replace("-", "")).get("events", [])]
+                ev = next((e for e in fl["_idx"][d] if t in (e["home"], e["away"])), None)
+                if not ev or ev["id"] in fl["events"]: continue
+                if new >= MAX_PBP: continue
+                fl["events"][ev["id"]] = {"date": d, "home": ev["home"], "away": ev["away"], **floor_game(ev["id"])}
+                new += 1; time.sleep(0.5)
+            except Exception as e: errs.append(f"{t} {d}: {type(e).__name__} {str(e)[:120]}")
+    FLOOR.write_text(json.dumps(fl)); print(f"floor: {len(fl['events'])} games ({new} new), errors: {len(errs)}")
+    return errs[:15]
 
 def fetch_lines(today, now, lines):
     key = os.environ.get("ODDS_API_KEY")
@@ -138,6 +190,8 @@ def main():
         for g in hist[k]: tg.setdefault(g["team"], {})[k] = g
     opp = {}
     for g in games: opp[g["home"]] = (g["away"], True, g); opp[g["away"]] = (g["home"], False, g)
+    status["floor_errors"] = update_floor(tg, list(opp), today)
+    STATUS.write_text(json.dumps(status))
     players = []
     for name, log in logs.items():
         team = log[0]["team"]                                    # most recent team
