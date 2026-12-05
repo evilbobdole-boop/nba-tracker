@@ -9,12 +9,14 @@ from io import StringIO
 from datetime import datetime, date, timedelta
 from pathlib import Path
 
-SEASON_START = date(2026, 10, 20)   # first date to load - edit if the season opened later
+SEASON_START = date(2026, 10, 15)   # first date to load - edit if the season opened later
 BBR = "https://www.basketball-reference.com/friv/dailyleaders.fcgi"
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
-PAUSE = 4  # seconds between Basketball-Reference requests (be polite; they rate-limit)
+PAUSE = 7     # seconds between Basketball-Reference requests (they rate-limit)
+MAX_NEW = 12  # max dates fetched per run, so the full season loads over a few runs
 D = Path("nba/data"); D.mkdir(parents=True, exist_ok=True)
 HIST, OUT, LINES = D / "nba_history.json", D / "nba_today.json", D / "nba_lines.json"
+STATUS = D / "nba_status.json"   # last errors + missing dates, for troubleshooting
 ET = pytz.timezone("America/New_York")
 # Vegas player-prop lines (The Odds API). Cost = markets x 1 credit per game, so 4 markets = 4 credits/game.
 ODDS = "https://api.the-odds-api.com/v4/sports/basketball_nba"
@@ -96,15 +98,24 @@ def fetch_lines(today, now, lines):
 def main():
     now = datetime.now(ET); today = now.date()
     hist = json.loads(HIST.read_text()) if HIST.exists() else {}
-    new = 0
-    try:
+    status = json.loads(STATUS.read_text()) if STATUS.exists() else {}
+    new, errs = 0, []
+    if status.get("blocked_until", 0) > time.time():
+        print("history paused (site blocked us earlier); retrying later")
+    else:
         for n in range((today - SEASON_START).days):             # season start .. yesterday
             d = SEASON_START + timedelta(n); k = str(d)
             if k in hist and d != today - timedelta(1): continue
-            hist[k] = bbr_day(d); new += 1; time.sleep(PAUSE)
-    except Exception as e:
-        print("history fetch stopped:", e, "- progress saved, next run continues")
-    HIST.write_text(json.dumps(hist)); print(f"history: {len(hist)} dates ({new} fetched)")
+            if new >= MAX_NEW: break
+            try: hist[k] = bbr_day(d); new += 1
+            except RuntimeError as e:                              # blocked / rate-limited: back off 2 hours
+                status["blocked_until"] = time.time() + 7200; errs.append(f"{k}: {e}"); break
+            except Exception as e: errs.append(f"{k}: {type(e).__name__} {str(e)[:150]}")
+            time.sleep(PAUSE)
+    HIST.write_text(json.dumps(hist))
+    miss = [str(SEASON_START + timedelta(n)) for n in range((today - SEASON_START).days) if str(SEASON_START + timedelta(n)) not in hist]
+    status.update({"checked": now.isoformat(), "errors": errs, "missing_dates": miss})
+    STATUS.write_text(json.dumps(status)); print(f"history: {len(hist)} dates, {len(miss)} missing, errors: {errs}")
 
     lines = json.loads(LINES.read_text()) if LINES.exists() else {}
     try: fetch_lines(today, now, lines)
@@ -122,6 +133,9 @@ def main():
             e = {**g, "date": k}; ln = pl(k, g["name"])
             if ln: e["ln"] = ln
             logs.setdefault(g["name"], []).append(e)
+    tg = {}                                                     # team -> {date: row}: every game each team played
+    for k in sorted(hist):
+        for g in hist[k]: tg.setdefault(g["team"], {})[k] = g
     opp = {}
     for g in games: opp[g["home"]] = (g["away"], True, g); opp[g["away"]] = (g["home"], False, g)
     players = []
@@ -130,6 +144,12 @@ def main():
         if team not in opp: continue
         avg_min = sum(x["min"] for x in log) / len(log)
         if avg_min < 10 and name not in inj: continue
+        first = min(x["date"] for x in log if x["team"] == team)      # missed team games since joining the team
+        have = {x["date"] for x in log}
+        zero = dict(min=0, pts=0, reb=0, ast=0, blk=0, stl=0, tpm=0, dnp=True)
+        missed = [{**zero, "date": d, "opp": r["opp"], "ha": r["ha"], "res": r["res"]}
+                  for d, r in tg.get(team, {}).items() if d >= first and d not in have]
+        log = sorted(log + missed, key=lambda x: x["date"], reverse=True)
         o, home, g = opp[team]
         players.append({"id": str(len(players)), "name": name, "team": team, "opp": o, "home": home,
                         "tip": g["tip"], "state": g["state"], "injury": inj.get(name), "today": pl(str(today), name) or {}, "log": log})
