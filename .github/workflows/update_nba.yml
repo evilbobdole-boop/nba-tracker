@@ -1,0 +1,26 @@
+name: Update NBA Stats
+on:
+  schedule:
+    - cron: '*/15 15-23 * * *'   # ~10am-7pm ET
+    - cron: '*/15 0-5 * * *'     # ~7pm-1am ET
+  workflow_dispatch:
+concurrency: nba-update
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests pytz pandas lxml
+      - run: python nba_update.py
+      - name: Commit and push if changed
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add nba/data
+          git diff --staged --quiet || git commit -m "NBA update $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git pull --rebase && git push
