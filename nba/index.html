@@ -37,6 +37,7 @@ td.log{padding:8px;background:var(--hd)}table.log{width:auto;min-width:420px;bac
 .bot h3{font-size:14px;color:var(--navy);margin:8px 0 6px}.hint{color:var(--muted);font-size:13px;padding:14px 0}
 .bot table{width:auto;min-width:420px;margin-bottom:6px}.bot td.num{text-align:center;min-width:54px}
 tr.me td{background:#fff8d6;font-weight:bold}td.out{background:#fde2e2;color:#b00020;text-align:center;font-size:11px}
+tr.otd td{background:#fde2e2;color:#b00020;font-weight:bold}
 td.hi{background:#e3f6e8}td.lo{background:#fdeeee}
 </style></head><body>
 <div class="top"><header><h1>🏀 NBA Tonight – Stat Tracker</h1><div class="s" id="upd"></div></header>
@@ -96,9 +97,10 @@ function bot(){const d=S.data,el=document.getElementById("bot"),sel=d.players.fi
  mates.filter(m=>m.id!==sel.id).forEach(m=>{const st={};m.log.forEach(g=>st[g.date]=g.dnp?"o":"i");
   const o=sp.filter(g=>st[g.date]==="o").map(g=>val(g,k)),i=sp.filter(g=>st[g.date]==="i").map(g=>val(g,k));
   if(o.length&&i.length)B.push({m,no:o.length,ni:i.length,ao:mean(o),ai:mean(i)})});
- B.sort((a,b)=>Math.abs(b.ao-b.ai)-Math.abs(a.ao-a.ai));
+ const od=m=>m.injury&&m.injury.status.toLowerCase().includes("out")?1:0;
+ B.sort((a,b)=>od(b.m)-od(a.m)||Math.abs(b.ao-b.ai)-Math.abs(a.ao-a.ai));
  h+=`<h3>${esc(sel.name)}'s ${lab} when a teammate is out</h3>`+(B.length?`<table><tr><th>Teammate out</th><th>Games out</th><th>Avg when out</th><th>Games in</th><th>Avg when in</th><th>Difference</th></tr>`+
-  B.slice(0,8).map(r=>`<tr><td>${esc(r.m.name)}</td><td class="num">${r.no}</td><td class="num">${f(r.ao)}</td><td class="num">${r.ni}</td><td class="num">${f(r.ai)}</td><td class="num ${cl(r.ao-r.ai)}">${sg(r.ao-r.ai)}</td></tr>`).join("")+`</table><div class="m" style="font-size:11px">Small samples mislead – check the games-out count.</div>`
+  B.slice(0,8).map(r=>`<tr class="${od(r.m)?"otd":""}"><td>${esc(r.m.name)}${od(r.m)?" · OUT TODAY":""}</td><td class="num">${r.no}</td><td class="num">${f(r.ao)}</td><td class="num">${r.ni}</td><td class="num">${f(r.ai)}</td><td class="num ${cl(r.ao-r.ai)}">${sg(r.ao-r.ai)}</td></tr>`).join("")+`</table><div class="m" style="font-size:11px">Red = out today. Small samples mislead – check the games-out count.</div>`
   :'<div class="hint">No teammate has missed a game this player played yet.</div>');
  el.innerHTML=h;floorPanel()}
 function logTable(p){const k=S.tab,lab=TABS.find(t=>t[0]===k)[1],t=(p.today||{})[k];
