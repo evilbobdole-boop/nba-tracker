@@ -18,6 +18,8 @@ D = Path("nba/data"); D.mkdir(parents=True, exist_ok=True)
 HIST, OUT, LINES = D / "nba_history.json", D / "nba_today.json", D / "nba_lines.json"
 FLOOR = D / "nba_floor.json"     # who was on the floor, per game (from ESPN play-by-play)
 MAX_PBP = 20                    # max new games of play-by-play fetched per run
+TEAMS = D / "nba_teams.json"     # team pace + ratings, built from the box scores
+TEAMKEYS = ("fga", "fta", "orb", "tov")   # kept in history, left out of the per-player logs the page loads
 STATUS = D / "nba_status.json"   # last errors + missing dates, for troubleshooting
 ET = pytz.timezone("America/New_York")
 # Vegas player-prop lines (The Odds API). Cost = markets x 1 credit per game, so 4 markets = 4 credits/game.
@@ -44,7 +46,7 @@ def bbr_day(d):
     if r.status_code in (403, 429): raise RuntimeError(f"blocked by site (HTTP {r.status_code})")
     r.raise_for_status()
     try: tables = pd.read_html(StringIO(r.text))
-    except ValueError: return []                      # no table = no games that day
+    except (ValueError, ImportError): return []        # no table found = no games that day
     for t in tables:
         if {"Player", "PTS", "TRB"} <= set(map(str, t.columns)): break
     else: return []
@@ -54,7 +56,8 @@ def bbr_day(d):
         out.append({"name": clean(row["Player"]), "team": norm(row["Tm"]), "opp": norm(t.iloc[i, 4]),
                     "ha": "@" if str(t.iloc[i, 3]).strip() == "@" else "", "res": str(t.iloc[i, 5]).strip(),
                     "min": mins(row["MP"]), "pts": num(row["PTS"]), "reb": num(row["TRB"]), "ast": num(row["AST"]),
-                    "blk": num(row["BLK"]), "stl": num(row["STL"]), "tpm": num(row["3P"])})
+                    "blk": num(row["BLK"]), "stl": num(row["STL"]), "tpm": num(row["3P"]),
+                    "fga": num(row.get("FGA")), "fta": num(row.get("FTA")), "orb": num(row.get("ORB")), "tov": num(row.get("TOV"))})
     return out
 
 def espn(path, **p):
@@ -147,6 +150,31 @@ def fetch_lines(today, now, lines):
         time.sleep(1)
     day["_at"] = time.time(); print(f"lines saved for {len(day['players'])} players")
 
+def team_table(hist):
+    """Per-team pace and ratings. Possessions = FGA + 0.44*FTA - ORB + TOV for each team, averaged across
+    the two teams in the game (an estimate - Basketball-Reference's own formula also uses DRB)."""
+    tot = {}
+    for k, rows in hist.items():
+        for r in rows:
+            t = tot.setdefault((k, r["team"]), {"opp": r["opp"], "fga": 0, "fta": 0, "orb": 0, "tov": 0, "pts": 0, "min": 0})
+            for f in ("fga", "fta", "orb", "tov", "pts", "min"): t[f] += r.get(f, 0)
+    per = {}
+    for (k, tm), a in tot.items():
+        b = tot.get((k, a["opp"]))
+        if not b or a["fga"] <= 0 or b["fga"] <= 0 or a["min"] < 200: continue
+        pa, pb = a["fga"] + .44 * a["fta"] - a["orb"] + a["tov"], b["fga"] + .44 * b["fta"] - b["orb"] + b["tov"]
+        poss = (pa + pb) / 2
+        per.setdefault(tm, []).append({"d": k, "poss": poss, "pace": poss * 48 / (a["min"] / 5), "pts": a["pts"], "opp": b["pts"]})
+    out = {}
+    for tm, g in per.items():
+        g.sort(key=lambda x: x["d"]); P = sum(x["poss"] for x in g)
+        out[tm] = {"gp": len(g), "pace": round(sum(x["pace"] for x in g) / len(g), 1),
+                   "l10": round(sum(x["pace"] for x in g[-10:]) / len(g[-10:]), 1),
+                   "ortg": round(100 * sum(x["pts"] for x in g) / P, 1), "drtg": round(100 * sum(x["opp"] for x in g) / P, 1)}
+        out[tm]["net"] = round(out[tm]["ortg"] - out[tm]["drtg"], 1)
+    lg = round(sum(v["pace"] for v in out.values()) / len(out), 1) if out else None
+    return {"league_pace": lg, "teams": out}
+
 def main():
     now = datetime.now(ET); today = now.date()
     hist = json.loads(HIST.read_text()) if HIST.exists() else {}
@@ -157,7 +185,8 @@ def main():
     else:
         for n in range((today - SEASON_START).days):             # season start .. yesterday
             d = SEASON_START + timedelta(n); k = str(d)
-            if k in hist and d != today - timedelta(1): continue
+            stale = bool(hist.get(k)) and "fga" not in hist[k][0]     # saved before team totals existed
+            if k in hist and not stale and d != today - timedelta(1): continue
             if new >= MAX_NEW: break
             try: hist[k] = bbr_day(d); new += 1
             except RuntimeError as e:                              # blocked / rate-limited: back off 2 hours
@@ -165,6 +194,10 @@ def main():
             except Exception as e: errs.append(f"{k}: {type(e).__name__} {str(e)[:150]}")
             time.sleep(PAUSE)
     HIST.write_text(json.dumps(hist))
+    try:
+        tt = team_table(hist); tt["updated"] = now.isoformat(); TEAMS.write_text(json.dumps(tt))
+        status["team_totals"] = f"{len(tt['teams'])} teams" if tt["teams"] else "none yet - FGA/FTA/ORB/TOV not found or still loading"
+    except Exception as e: status["team_totals"] = f"failed: {type(e).__name__} {str(e)[:120]}"
     miss = [str(SEASON_START + timedelta(n)) for n in range((today - SEASON_START).days) if str(SEASON_START + timedelta(n)) not in hist]
     status.update({"checked": now.isoformat(), "errors": errs, "missing_dates": miss})
     STATUS.write_text(json.dumps(status)); print(f"history: {len(hist)} dates, {len(miss)} missing, errors: {errs}")
@@ -182,7 +215,7 @@ def main():
     logs = {}
     for k in sorted(hist, reverse=True):
         for g in hist[k]:
-            e = {**g, "date": k}; ln = pl(k, g["name"])
+            e = {**{x: y for x, y in g.items() if x not in TEAMKEYS}, "date": k}; ln = pl(k, g["name"])
             if ln: e["ln"] = ln
             logs.setdefault(g["name"], []).append(e)
     tg = {}                                                     # team -> {date: row}: every game each team played
